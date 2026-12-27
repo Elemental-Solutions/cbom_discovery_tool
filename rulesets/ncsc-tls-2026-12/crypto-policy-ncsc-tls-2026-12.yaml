@@ -1,15 +1,15 @@
-# Crypto policy rule set - based on: NCSC TLS security guidelines 2025-05 (incl. errata)
-# Source: https://www.ncsc.nl/en/transport-layer-security-tls/tls-security-guidelines
+# Crypto policy rule set - based on: NCSC TLS security guidelines 2026-12 (v1.0, 9 December 2026)
+# Source: https://www.ncsc.nl/transport-layer-security/ICT-beveiligingsrichtlijnen-voor-TLS
 # Purpose: fixed rules for layer 3 (assessment) of the CBOM tool.
 # Input: CycloneDX 1.6 cryptographic assets (components of type "cryptographic-asset").
 #
-# Status: DRAFT v0.1. Rules with `verify: true` are ambiguous in the source
-# and must be checked by hand against the PDF.
+# You can change the levels below; the next scan uses them. Put rules of your own that
+# differ from NCSC under `overrides` at the bottom, so it stays clear what NCSC says.
 
 metadata:
-  id: ncsc-tls-2025-05
-  version: 0.1.0
-  source: "NCSC ICT-beveiligingsrichtlijnen voor TLS, versie 2025-05"
+  id: ncsc-tls-2026-12
+  version: 1.0.0
+  source: "NCSC TLS security guidelines, version 2026-12"
   scope: tls            # TLS only. Crypto in code and storage needs a separate rule set.
   owner: "maintainers"
 
@@ -37,6 +37,9 @@ rules:
       "1.2": sufficient
       "1.1": insufficient
       "1.0": insufficient
+    # TLS 1.2 is only sufficient next to TLS 1.3 on the same endpoint.
+    without_tls13:
+      "1.2": phase_out
     extra:
       - { protocol: ssl, versions: ["1.0", "2.0", "3.0"], level: insufficient }
 
@@ -51,12 +54,11 @@ rules:
       DHE:                  phase_out
       RSA:                  insufficient   # static RSA key transport
       DH:                   insufficient
-      ECDH:                 insufficient   # verify: table 6 says insufficient, appendix A says sufficient
+      ECDH:                 insufficient   # static ECDH
       KRB5:                 insufficient
       PSK:                  insufficient
       SRP:                  insufficient
       "NULL":                 insufficient
-    verify: [ECDH]
 
   # --- Curves for ECDHE / ECDSA ---------------------------------------
   curves:
@@ -67,12 +69,11 @@ rules:
       secp256r1:        sufficient
       x25519:           sufficient   # ECDHE only
       x448:             sufficient   # ECDHE only
-      brainpoolP512r1:  sufficient   # ECDHE only
-      brainpoolP384r1:  sufficient   # ECDHE only
-      brainpoolP256r1:  sufficient   # ECDHE only
-      secp224r1:        phase_out
+      brainpoolP512r1:  sufficient
+      brainpoolP384r1:  sufficient
+      brainpoolP256r1:  sufficient
+      secp224r1:        insufficient
     default: insufficient
-    verify: true   # level classification in the source PDF is ambiguous after extraction
 
   # --- Finite-field DHE groups -----------------------------------------
   ffdhe_groups:
@@ -103,9 +104,8 @@ rules:
   eddsa_curves:
     map:
       Ed448:    sufficient
-      Ed25519:  sufficient   # verify
+      Ed25519:  sufficient
     default: insufficient
-    verify: [Ed25519]
 
   # --- RSA key size (certificates and keys) ---------------------
   rsa_key_size:
@@ -121,11 +121,10 @@ rules:
     map:
       SHA-512: good
       SHA-384: good
-      SHA-256: sufficient    # verify
+      SHA-256: good
       SHA-224: phase_out
       SHA-1:   insufficient
       MD5:     insufficient
-    verify: [SHA-256]
 
   # --- Bulk encryption ------------------------------------------------
   bulk_cipher:
@@ -163,13 +162,14 @@ rules:
   tls12_cipher_suites:
     derive_from: [key_exchange, authentication, bulk_cipher, hash]
 
-  # Addition (draft, not yet reviewed):
-  # the MAC hash in TLS 1.2 suites. SHA-1 as HMAC in CBC suites does not count as a
-  # plain SHA-1 hash; NCSC classifies those suites as "phase out".
+  # The MAC hash in TLS 1.2 suites. NCSC applies the hash table (table 13) everywhere TLS
+  # uses a hash, including the HMAC of CBC suites (sections 1.6 and 3.6), so SHA-1 is
+  # insufficient here too.
   tls12_mac:
     map:
-      HMAC-SHA1:    phase_out
-      HMAC-SHA256:  sufficient
+      HMAC-MD5:     insufficient
+      HMAC-SHA1:    insufficient
+      HMAC-SHA256:  good
       HMAC-SHA384:  good
       AEAD:         good
 
@@ -182,11 +182,23 @@ rules:
       none:                     good
       limited_secure:           sufficient
       unlimited_secure:         phase_out
-      client_initiated:         phase_out
       insecure:                 insufficient
     zero_rtt:
       disabled:                 good
       enabled:                  insufficient
+    # Assessed from the scan, for endpoints that offer TLS 1.2 (TLS 1.3 does not have these).
+    encrypt_then_mac:           # only when the endpoint offers non-AEAD (CBC) suites
+      "on":                     good
+      "off":                    insufficient
+    truncated_hmac:
+      "off":                    good
+      "on":                     insufficient
+    extended_main_secret:
+      "on":                     good
+      "off":                    insufficient
+    heartbeat:                  # all TLS versions
+      "off":                    good
+      "on":                     insufficient
     resumption:
       none:                     good
       tls13_session_tickets:    good
@@ -194,7 +206,8 @@ rules:
       other:                    insufficient
 
 # --- Own additions on top of NCSC (organisation policy) -----------------
-# Rules stricter than NCSC go here. Every deviation gets a reason.
+# Your own rules go here and win from the rules above. Use the rule and key shown in
+# findings.json. Every deviation gets a reason.
 overrides: []
 #  - rule: key_exchange
 #    key: ECDHE

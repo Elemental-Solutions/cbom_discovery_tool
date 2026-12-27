@@ -43,6 +43,10 @@ The same tool runs as a GitLab pipeline, so code and report stay in your GitLab:
 
 Not scanned: running servers from the inside, HSMs themselves, VPN gateways and firewalls over the network. Private repositories need a token. How to narrow or widen the scope: [docs/scope.md](docs/scope.md).
 
+## How it is assessed
+
+The TLS assessment is currently based on the [NCSC TLS guidelines of December 2026](https://www.ncsc.nl/transport-layer-security/ICT-beveiligingsrichtlijnen-voor-TLS). The rules for TLS, SSH, AWS and code are in [`rulesets/`](rulesets/), where you can change them. What each one is based on: [docs/how-it-works.md](docs/how-it-works.md#rulesets).
+
 ## Output: which formats and why
 
 | File | What it is for |

@@ -12,7 +12,7 @@ package cbom
 
 import rego.v1
 
-tls := data["ncsc-tls-2025-05"]
+tls := data["ncsc-tls-2026-12"]
 
 ssh := data["ssh-audit"]
 
@@ -50,7 +50,7 @@ assets contains c if {
 
 findings contains f if {
 	some c in assets
-	r := judge(c)
+	r := with_override(judge(c))
 	f := {
 		"bom_ref": c["bom-ref"],
 		"name": c.name,
@@ -83,16 +83,53 @@ findings contains f if {
 
 has_judgement(c) if judge(c)
 
+# Own rules under `overrides` in a ruleset (a list of rule, key, level, reason) win from the standard.
+# ssh-audit has its own map of overrides, see below.
+override_for(r) := o if {
+	os := data[r.ruleset].overrides
+	is_array(os)
+	matching := [x | some x in os; x.rule == r.rule; x.key == r.key]
+	count(matching) > 0
+	o := matching[0]
+}
+
+with_override(r) := object.union(r, {"level": o.level, "reason": sprintf("Own rule: %s", [object.get(o, "reason", r.reason)])}) if {
+	o := override_for(r)
+}
+
+with_override(r) := r if not override_for(r)
+
 level_or_unknown(m, k) := object.get(m, k, "unknown")
 
 # ---------------------------------------------------------------------------
-# TLS (NCSC 2025-05)
+# TLS (NCSC 2026-12)
 # ---------------------------------------------------------------------------
 
 tls_role(c) := props(c)["cbom:role"] if props(c)["cbom:domain"] == "tls"
 
+# Some versions are only acceptable next to TLS 1.3 on the same endpoint (NCSC: TLS 1.2).
+only_without_tls13(c) := lvl if {
+	lvl := tls.rules.protocol_versions.without_tls13[c.cryptoProperties.protocolProperties.version]
+	not props(c)["cbom:target"] in tls13_targets
+}
+
+tls13_targets contains t if {
+	some c in assets
+	tls_role(c) == "protocol"
+	c.cryptoProperties.protocolProperties.version == "1.3"
+	t := props(c)["cbom:target"]
+}
+
 judge(c) := r if {
 	tls_role(c) == "protocol"
+	lvl := only_without_tls13(c)
+	what := sprintf("TLS %s without TLS 1.3", [c.cryptoProperties.protocolProperties.version])
+	r := {"ruleset": tls.metadata.id, "rule": "protocol_versions", "key": what, "level": lvl, "reason": what}
+}
+
+judge(c) := r if {
+	tls_role(c) == "protocol"
+	not only_without_tls13(c)
 	v := c.cryptoProperties.protocolProperties.version
 	lvl := level_or_unknown(tls.rules.protocol_versions.map, v)
 	r := {"ruleset": tls.metadata.id, "rule": "protocol_versions", "key": sprintf("TLS %s", [v]), "level": lvl, "reason": sprintf("TLS %s", [v])}
@@ -166,6 +203,23 @@ rsa_level(ranges, size) := lvl if {
 	]
 	count(lvls) > 0
 	lvl := lvls[0]
+}
+
+# TLS settings the adapter recorded as "cbom:option:<name>" = on/off on a protocol.
+option_findings contains f if {
+	some c in assets
+	tls_role(c) == "protocol"
+	some name, value in props(c)
+	startswith(name, "cbom:option:")
+	option := trim_prefix(name, "cbom:option:")
+	r := with_override({
+		"ruleset": tls.metadata.id,
+		"rule": "options",
+		"key": sprintf("%s %s", [option, value]),
+		"level": level_or_unknown(object.get(tls.rules.options, option, {}), value),
+		"reason": sprintf("%s is %s", [option, value]),
+	})
+	f := object.union(r, {"bom_ref": c["bom-ref"], "option": option, "value": value, "outcome": outcome_of[r.level]})
 }
 
 # Cipher suites: TLS 1.3 from the explicit list, TLS 1.2 derived from its parts (worst_wins).
@@ -303,8 +357,9 @@ judge(c) := r if {
 result := {
 	"findings": findings,
 	"suites": suite_findings,
+	"options": option_findings,
 	"rulesets": {
-		"ncsc-tls-2025-05": tls.metadata,
+		"ncsc-tls-2026-12": tls.metadata,
 		"ssh-audit": ssh.metadata,
 		"aws-pq": aws.metadata,
 		"code-basis": code.metadata,

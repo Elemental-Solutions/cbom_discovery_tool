@@ -329,7 +329,7 @@
     <li>VPN and IPsec gateways, firewalls and routers are not scanned over the network. Their settings are only seen when the configuration is in a repository.</li>
     <li>Code is scanned without a build (CBOMkit: Java, Python, C#; cdxgen: JavaScript, TypeScript and more), so algorithms that are only known at runtime (for example from a settings file) are missed. cdxgen reads many configuration formats but not every setting in them.</li>
     <li>Terraform: only <code>ssl_policy</code> on AWS load balancer listeners.</li>
-    <li>TLS options from the NCSC ruleset (compression, renegotiation, 0-RTT, session resumption) are not assessed yet, nor certificate chains and validity.</li>
+    <li>Of the TLS settings in the NCSC ruleset, Encrypt-then-MAC, truncated HMAC, Extended Main Secret and Heartbeat are assessed. Compression, renegotiation, 0-RTT and session resumption are not assessed yet, nor certificate chains and validity.</li>
     <li>Endpoints are viewed from outside: what the server offers, not what clients actually use.</li>
   </ul>
 </section>

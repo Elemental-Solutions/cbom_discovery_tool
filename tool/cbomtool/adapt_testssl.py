@@ -19,6 +19,24 @@ CURVE_NAMES = {"prime256v1": "secp256r1", "secp256r1": "secp256r1", "secp384r1":
 HYBRID_KEMS = {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"}
 
 
+# TLS extensions that say whether a setting is on (testssl.sh lists what the server answered).
+OPTION_EXTENSIONS = {"truncated_hmac": "#4'", "heartbeat": "#15'", "encrypt_then_mac": "#22'",
+                     "extended_main_secret": "#23'"}
+
+
+def tls_options(items, has_tls12, has_non_aead):
+    """Settings visible in the server's extensions: {name: on|off}. Empty if they were not scanned."""
+    found = next((it.get("finding", "") for it in items if it.get("id") == "TLS_extensions"), None)
+    if found is None:
+        return {}
+    names = ["heartbeat"]
+    if has_tls12:
+        names += ["extended_main_secret", "truncated_hmac"]
+        if has_non_aead:  # a server only answers encrypt-then-MAC for these suites
+            names.append("encrypt_then_mac")
+    return {n: "on" if OPTION_EXTENSIONS[n] in found else "off" for n in names}
+
+
 def parse_cipher(token):
     """AES_128_GCM -> (AES-128-GCM, primitive, aead?)"""
     t = token
@@ -118,6 +136,12 @@ def convert(path):
             curve = CURVE_NAMES.get(g, g)
             add("group", f"ECDHE-{curve}", "key-agree", curve=curve)
 
+    # Recorded once per endpoint: on TLS 1.2 if offered, otherwise on the highest version.
+    has_tls12 = ("tls", "1.2") in offered
+    non_aead = any(parse_suite(s)[4] not in (None, "AEAD") for s in suites.get("1.2", {}))
+    options = tls_options(items, has_tls12, non_aead)
+    options_on = ("tls", "1.2") if has_tls12 else max(offered, key=lambda o: (o[0] == "tls", o[1]), default=None)
+
     protocols = []
     for proto, version in offered:
         ciphersuites = []
@@ -135,6 +159,7 @@ def convert(path):
             ciphersuites.append({"name": iana, "algorithms": refs,
                                  "identifiers": [f"0x{h[:2].upper()},0x{h[2:].upper()}"]})
         ref = f"tls:{target}:protocol:{proto}{version}"
+        opts = {f"option:{k}": v for k, v in options.items()} if (proto, version) == options_on else {}
         protocols.append({
             "type": "cryptographic-asset",
             "bom-ref": ref,
@@ -142,7 +167,7 @@ def convert(path):
             "cryptoProperties": {"assetType": "protocol",
                                  "protocolProperties": {"type": proto, "version": version,
                                                         "cipherSuites": ciphersuites}},
-            "properties": prop_list({"cbom:" + k: v for k, v in dict(base, role="protocol").items()}),
+            "properties": prop_list({"cbom:" + k: v for k, v in dict(base, role="protocol", **opts).items()}),
         })
 
     # Certificate: key and signature hash

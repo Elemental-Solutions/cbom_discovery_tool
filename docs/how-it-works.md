@@ -21,9 +21,11 @@ Each step is a container in `docker-compose.yml`; `start.sh` runs them in order.
 
 ## Rulesets
 
-| Ruleset | Status |
+Each folder in `rulesets/` holds one YAML file with a level per algorithm: `good`, `sufficient`, `phase_out` or `insufficient`. Change a level and run the scan again. Only the TLS ruleset follows NCSC; the others have their own basis:
+
+| Ruleset | Based on |
 |---|---|
-| `ncsc-tls-2025-05` | Draft v0.1 based on the NCSC TLS guidelines. `NULL` is quoted (otherwise YAML reads it as empty) and a `tls12_mac` section treats HMAC-SHA1 in CBC suites as phase out, as NCSC does. |
+| `ncsc-tls-2026-12` | TLS: the [NCSC TLS guidelines 2026-12](https://www.ncsc.nl/transport-layer-security/ICT-beveiligingsrichtlijnen-voor-TLS). The levels follow the tables in the PDF. TLS 1.2 is phase out unless the same endpoint also offers TLS 1.3. Your own deviations go under `overrides` at the bottom of the file. |
 | `ssh-audit` | Draft: follows the ssh-audit verdict, except hybrid PQC (good) and NIST curves (follows NCSC). |
 | `aws-pq` | Draft: a policy with `-PQ-` is good, TLS 1.3 without PQ is phase out, older policies are insufficient. |
 | `code-basis` | Temporary draft for code until a proper ruleset exists. Only clear-cut cases. |

@@ -29,6 +29,10 @@ LEVEL_NL = {"good": "good", "sufficient": "sufficient", "phase_out": "phase out"
 DOMAIN_NL = {"tls": "TLS endpoint", "ssh": "SSH server", "terraform": "Terraform", "code": "Code"}
 
 
+OPTION_NAMES = {"encrypt_then_mac": "Encrypt-then-MAC", "truncated_hmac": "Truncated HMAC",
+                "extended_main_secret": "Extended Main Secret", "heartbeat": "Heartbeat"}
+
+
 def nl(text):
     """Make level codes in a reason readable."""
     return re.sub(r"\b(good|sufficient|phase_out|insufficient|unknown)\b",
@@ -200,7 +204,7 @@ def run():
             "linked_via": p.get("cbom:linkedVia", ""),
             "outcome": outcome, "cat": cat, "label": LABEL[cat],
             "level_nl": LEVEL_NL.get(v.get("level"), "?"), "reason": nl(v.get("reason", "")),
-            "ruleset": v.get("ruleset", "-"), "rule": v.get("rule", "-"),
+            "ruleset": v.get("ruleset", "-"), "rule": v.get("rule", "-"), "key": v.get("key", "-"),
             "aws_listener": p.get("cbom:awsListener", ""),
             "key_in_repo": p.get("cbom:keyInRepository") == "true",
             "aws_policy": p.get("cbom:awsSslPolicy", ""),
@@ -212,6 +216,17 @@ def run():
         assets.append(a)
         if a["domain"] == "code":
             by_repo[a["target"]].append((c, a))
+    # TLS settings that need a change get their own line; good ones stay visible in cbom.json only.
+    by_ref = {a["ref"]: a for a in assets}
+    for o in opa.get("options", []):
+        base = by_ref.get(o["bom_ref"])
+        if base and o["outcome"] != "pass":
+            cat = CAT[o["outcome"]]
+            name = f'{OPTION_NAMES.get(o["option"], o["option"])} {o["value"]}'
+            assets.append(dict(base, ref=f'{o["bom_ref"]}:{o["option"]}', name=name, role="option", primitive="",
+                               outcome=o["outcome"], cat=cat, label=LABEL[cat], level_nl=LEVEL_NL[o["level"]],
+                               reason=name if not o["reason"].startswith("Own rule") else o["reason"],
+                               ruleset=o["ruleset"], rule=o["rule"], key=o["key"], suites=[], quantum=False))
     assets.sort(key=lambda a: (ORDER[a["cat"]], a["domain"], a["target"], a["name"]))
 
     # Terraform listeners by address, to link endpoints to their cause.
@@ -314,10 +329,17 @@ def run():
         kind = "TLS" if e["domain"] == DOMAIN_NL["tls"] else "SSH"
         more = f" (and {len(e['also'])} hostnames with the same configuration)" if e.get("also") else ""
         for cat in ("broken", "weak"):
-            names = sorted({a["name"] for a in its if a["cat"] == cat})
+            names = sorted({a["name"] for a in its if a["cat"] == cat and a["role"] != "option"})
             if names:
                 act(cat, kind, app, f"Disable {len(names)} {LABEL[cat].lower()} algorithms or protocols",
                     f"{e['target']}{more}: {', '.join(names)}")
+        fixes = sorted(f'turn {"on" if a["name"].endswith(" off") else "off"} {a["name"].rsplit(" ", 1)[0]}'
+                       for a in its if a["role"] == "option" and a["cat"] == "weak")
+        if fixes:
+            act("weak", kind, app, "Correct the TLS settings", f"{e['target']}{more}: {', '.join(fixes)}")
+        if any(a["name"] == "TLS 1.2" and a["cat"] == "phase_out" for a in its):
+            act("phase_out", kind, app, "Add TLS 1.3 (only TLS 1.2 is offered)" if len(e["versions"]) == 1
+                else "Add TLS 1.3", f"{e['target']}{more}")
         if not e["pq"]:
             if e["fix"]:
                 where = f"In {e['tf']['location'].split(':')[0]}: {e['fix']}"
