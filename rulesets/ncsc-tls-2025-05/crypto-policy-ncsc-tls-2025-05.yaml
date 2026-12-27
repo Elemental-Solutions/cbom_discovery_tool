@@ -1,0 +1,202 @@
+# Crypto policy rule set - based on: NCSC TLS security guidelines 2025-05 (incl. errata)
+# Source: https://www.ncsc.nl/en/transport-layer-security-tls/tls-security-guidelines
+# Purpose: fixed rules for layer 3 (assessment) of the CBOM tool.
+# Input: CycloneDX 1.6 cryptographic assets (components of type "cryptographic-asset").
+#
+# Status: DRAFT v0.1. Rules with `verify: true` are ambiguous in the source
+# and must be checked by hand against the PDF.
+
+metadata:
+  id: ncsc-tls-2025-05
+  version: 0.1.0
+  source: "NCSC ICT-beveiligingsrichtlijnen voor TLS, versie 2025-05"
+  scope: tls            # TLS only. Crypto in code and storage needs a separate rule set.
+  owner: "maintainers"
+
+# Mapping of NCSC levels to outcomes in the tool.
+levels:
+  good:          { ncsc: "Goed",              outcome: pass }
+  sufficient:    { ncsc: "Voldoende",         outcome: pass }
+  phase_out:     { ncsc: "Uit te faseren",    outcome: warn }
+  insufficient:  { ncsc: "Onvoldoende",       outcome: fail }
+  unknown:       { ncsc: null,                outcome: review }   # not in rule set: explicitly assess by hand
+
+# What happens when no rule matches an asset.
+default_level: unknown
+
+# Aggregation: an endpoint gets the lowest level of all its findings.
+aggregation: worst_wins
+
+rules:
+
+  # --- Protocol versions -------------------------------------------------
+  protocol_versions:
+    match: { assetType: protocol, protocol: tls, field: protocolProperties.version }
+    map:
+      "1.3": good
+      "1.2": sufficient
+      "1.1": insufficient
+      "1.0": insufficient
+    extra:
+      - { protocol: ssl, versions: ["1.0", "2.0", "3.0"], level: insufficient }
+
+  # --- Key exchange ---------------------------------------------------
+  key_exchange:
+    match: { assetType: algorithm, primitive: [kem, key-agree] }
+    map:
+      X25519MLKEM768:       good      # hybrid PQC
+      SecP256r1MLKEM768:    good      # hybrid PQC
+      SecP384r1MLKEM1024:   good      # hybrid PQC
+      ECDHE:                sufficient
+      DHE:                  phase_out
+      RSA:                  insufficient   # static RSA key transport
+      DH:                   insufficient
+      ECDH:                 insufficient   # verify: table 6 says insufficient, appendix A says sufficient
+      KRB5:                 insufficient
+      PSK:                  insufficient
+      SRP:                  insufficient
+      "NULL":                 insufficient
+    verify: [ECDH]
+
+  # --- Curves for ECDHE / ECDSA ---------------------------------------
+  curves:
+    match: { field: algorithmProperties.curve }
+    map:
+      secp521r1:        sufficient
+      secp384r1:        sufficient
+      secp256r1:        sufficient
+      x25519:           sufficient   # ECDHE only
+      x448:             sufficient   # ECDHE only
+      brainpoolP512r1:  sufficient   # ECDHE only
+      brainpoolP384r1:  sufficient   # ECDHE only
+      brainpoolP256r1:  sufficient   # ECDHE only
+      secp224r1:        phase_out
+    default: insufficient
+    verify: true   # level classification in the source PDF is ambiguous after extraction
+
+  # --- Finite-field DHE groups -----------------------------------------
+  ffdhe_groups:
+    match: { field: algorithmProperties.parameterSetIdentifier, family: ffdhe }
+    map:
+      ffdhe8192: phase_out
+      ffdhe6144: phase_out
+      ffdhe4096: phase_out
+      ffdhe3072: phase_out
+      ffdhe2048: insufficient
+    default: insufficient
+
+  # --- Authentication / signatures -----------------------------------
+  authentication:
+    match: { assetType: algorithm, primitive: signature }
+    map:
+      ECDSA:  sufficient
+      RSA:    sufficient    # provided the key size is adequate, see rsa_key_size
+      EdDSA:  sufficient
+      DSS:    insufficient
+      DSA:    insufficient
+      ANON:   insufficient
+      "NULL":   insufficient
+      PSK:    insufficient
+      KRB5:   insufficient
+      EXPORT: insufficient
+
+  eddsa_curves:
+    map:
+      Ed448:    sufficient
+      Ed25519:  sufficient   # verify
+    default: insufficient
+    verify: [Ed25519]
+
+  # --- RSA key size (certificates and keys) ---------------------
+  rsa_key_size:
+    match: { algorithm: RSA, field: algorithmProperties.parameterSetIdentifier }
+    ranges:
+      - { min: 3072,           level: sufficient }
+      - { min: 2048, max: 3071, level: phase_out }
+      - {            max: 2047, level: insufficient }
+
+  # --- Hash functions -----------------------------------------------------
+  hash:
+    match: { assetType: algorithm, primitive: hash }
+    map:
+      SHA-512: good
+      SHA-384: good
+      SHA-256: sufficient    # verify
+      SHA-224: phase_out
+      SHA-1:   insufficient
+      MD5:     insufficient
+    verify: [SHA-256]
+
+  # --- Bulk encryption ------------------------------------------------
+  bulk_cipher:
+    match: { assetType: algorithm, primitive: [ae, block-cipher, stream-cipher] }
+    map:
+      AES-256-GCM:        good
+      CHACHA20-POLY1305:  good
+      AES-256-CCM:        sufficient
+      AES-128-GCM:        sufficient
+      AES-128-CCM:        sufficient
+      AES-256-CBC:        phase_out
+      AES-128-CBC:        phase_out
+      CAMELLIA:           phase_out   # any mode, 128/256 bit
+      ARIA:               phase_out   # any mode, 128/256 bit
+      AES-128-CCM-8:      insufficient
+      AES-256-CCM-8:      insufficient
+      3DES:               insufficient
+      SEED:               insufficient
+      IDEA:               insufficient
+      DES:                insufficient
+      RC4:                insufficient
+      "NULL":               insufficient
+
+  # --- TLS 1.3 cipher suites (explicit) --------------------------------
+  tls13_cipher_suites:
+    map:
+      TLS_AES_256_GCM_SHA384:        good
+      TLS_CHACHA20_POLY1305_SHA256:  good
+      TLS_AES_128_GCM_SHA256:        sufficient
+      TLS_AES_128_CCM_SHA256:        sufficient
+    default: insufficient
+
+  # TLS 1.2 suites are derived from their parts (kex + auth + cipher + hash);
+  # the suite gets the lowest level of those four (worst_wins).
+  tls12_cipher_suites:
+    derive_from: [key_exchange, authentication, bulk_cipher, hash]
+
+  # Addition (draft, not yet reviewed):
+  # the MAC hash in TLS 1.2 suites. SHA-1 as HMAC in CBC suites does not count as a
+  # plain SHA-1 hash; NCSC classifies those suites as "phase out".
+  tls12_mac:
+    map:
+      HMAC-SHA1:    phase_out
+      HMAC-SHA256:  sufficient
+      HMAC-SHA384:  good
+      AEAD:         good
+
+  # --- Options -----------------------------------------------------------
+  options:
+    compression:
+      tls12_enabled:            insufficient
+      tls12_disabled:           good
+    renegotiation:
+      none:                     good
+      limited_secure:           sufficient
+      unlimited_secure:         phase_out
+      client_initiated:         phase_out
+      insecure:                 insufficient
+    zero_rtt:
+      disabled:                 good
+      enabled:                  insufficient
+    resumption:
+      none:                     good
+      tls13_session_tickets:    good
+      tls12_with_measures:      sufficient
+      other:                    insufficient
+
+# --- Own additions on top of NCSC (organisation policy) -----------------
+# Rules stricter than NCSC go here. Every deviation gets a reason.
+overrides: []
+#  - rule: key_exchange
+#    key: ECDHE
+#    level: phase_out
+#    reason: "After <date> only hybrid PQC for external endpoints."

@@ -1,0 +1,101 @@
+# CBOM scan. Runs only when you start it: Actions > CBOM scan > Run workflow.
+# The report ends up at the bottom of the run page, under "Artifacts".
+name: CBOM scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "What to scan: own = your environment (config/own/scope.yaml), demo = the built-in demo"
+        type: choice
+        options: [own, demo]
+        default: own
+      domains:
+        description: "Optional: main domain(s) to scan instead of the ones in scope.yaml, e.g. example.com (no subdomains needed)"
+        type: string
+        default: ""
+      preview:
+        description: "Preview only: list what would be scanned, scan nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROFILE: ${{ inputs.profile }}
+      CBOM_DOMAINS: ${{ inputs.domains }}
+      CBOM_PREVIEW: ${{ inputs.preview }}
+      # Optional secret with read access to your private repositories (see docs/scope.md).
+      CBOM_GITHUB_TOKEN: ${{ secrets.CBOM_GITHUB_TOKEN || github.token }}
+      # Optional free API keys that let subfinder ask more sources (see docs/scope.md).
+      DNSDUMPSTER_API_KEY: ${{ secrets.DNSDUMPSTER_API_KEY }}
+      VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+      SECURITYTRAILS_API_KEY: ${{ secrets.SECURITYTRAILS_API_KEY }}
+      CHAOS_API_KEY: ${{ secrets.CHAOS_API_KEY }}
+    steps:
+      # Logs and artifacts of a public repository can be read by others, so never scan your own environment there.
+      - name: Refuse to scan your environment in a public repository
+        if: ${{ !github.event.repository.private && inputs.profile == 'own' }}
+        run: |
+          echo "::error::This repository is public. Run your own scan in a private copy; only the demo runs here."
+          exit 1
+      # A plain git clone, so no third-party checkout action is needed.
+      - name: Get the tool
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 --branch "${GITHUB_REF_NAME}" \
+            "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+      # The code scanner is built from source once and then reused from the cache.
+      - name: Restore code scanner
+        id: cbomkit
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: /tmp/cbom-cbomkit.tar
+          key: cbomkit-${{ hashFiles('tool/cbomkit/Dockerfile') }}
+      - name: Build or load code scanner
+        run: |
+          if [ -f /tmp/cbom-cbomkit.tar ]; then
+            docker load -q -i /tmp/cbom-cbomkit.tar
+          else
+            docker compose build -q scan-code
+            docker save cbom-cbomkit:local -o /tmp/cbom-cbomkit.tar
+          fi
+      - name: Scan
+        run: sh ./start.sh "$PROFILE"
+      - name: Image versions used (for audit)
+        if: always()
+        run: docker image ls --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}' | sort
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "output/$PROFILE/preview.txt" ]; then
+            { echo '```'; cat "output/$PROFILE/preview.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          f="output/$PROFILE/findings.json"
+          [ -f "$f" ] || exit 0
+          python3 - "$f" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys, collections
+          b = json.load(open(sys.argv[1]))
+          c = collections.Counter(a["label"] for a in b)
+          print(f"### CBOM scan: {len(b)} cryptographic assets")
+          for k, v in c.most_common():
+              print(f"- {k}: {v}")
+          print("\nDownload the full report below under **Artifacts** (cbom-report). Unzip it and open report.html.")
+          PY
+      - name: Keep report and CBOM
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: cbom-report-${{ inputs.profile }}
+          path: |
+            output/${{ inputs.profile }}/
+            work/${{ inputs.profile }}/scanlog.txt
+            work/${{ inputs.profile }}/subfinder.log
+            work/${{ inputs.profile }}/targets/
+          retention-days: 14   # the report is confidential, see SECURITY.md

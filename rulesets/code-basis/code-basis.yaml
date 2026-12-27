@@ -1,0 +1,54 @@
+# Rule set for crypto in code (DRAFT v0.1, not yet reviewed).
+# Temporary until the real rule set for code exists (phase 2: BSI TR-02102-1 or NIST SP 800-131A).
+# Only clear-cut cases; everything else is "not assessed".
+
+metadata:
+  id: code-basis
+  version: 0.2.0
+  source: "Draft, based on common guidance (NCSC, BSI, NIST)"
+  scope: code
+
+# By family name (normalised by the adapter).
+families:
+  MD5:        insufficient
+  MD4:        insufficient
+  MD2:        insufficient
+  SHA-1:      insufficient
+  DES:        insufficient
+  3DES:       insufficient
+  RC2:        insufficient
+  RC4:        insufficient
+  BLOWFISH:   insufficient
+  SHA-224:    phase_out
+  SHA-256:    sufficient
+  SHA-384:    good
+  SHA-512:    good
+  SHA3-256:   sufficient
+  SHA3-384:   good
+  SHA3-512:   good
+  AES:        sufficient
+  CHACHA20:   sufficient
+  HMAC:       sufficient
+  ECDSA:      sufficient
+  EDDSA:      sufficient
+  ED25519:    sufficient
+  ED448:      sufficient
+  ECDH:       sufficient
+  EC:         sufficient     # EC key generation (ECDSA/ECDH)
+  DH:         sufficient     # classic Diffie-Hellman; size separately, see rsa_key_size
+  RSA:        sufficient     # key size separately, see rsa_key_size
+  ML-KEM:     good
+  ML-DSA:     good
+
+# Mode beats family (AES-ECB is insufficient even though AES is sufficient).
+modes:
+  ECB:  insufficient
+  CBC:  phase_out
+  GCM:  good
+  CCM:  sufficient
+  CTR:  sufficient
+
+rsa_key_size:
+  - { min: 3072,            level: sufficient }
+  - { min: 2048, max: 3071, level: phase_out }
+  - {            max: 2047, level: insufficient }

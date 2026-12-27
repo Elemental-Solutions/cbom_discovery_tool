@@ -1,0 +1,8 @@
+{
+  "name": "cbom-cdxgen",
+  "private": true,
+  "description": "Pinned cdxgen for the CBOM discovery tool (config files, keys, certificates and code in more languages).",
+  "dependencies": {
+    "@cdxgen/cdxgen": "13.11.0"
+  }
+}

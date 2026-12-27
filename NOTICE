@@ -1,0 +1,7 @@
+CBOM discovery tool
+Copyright 2026 Elemental Solutions
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The files in tool/schema/ come from the CycloneDX specification (OWASP Foundation,
+Apache License 2.0).

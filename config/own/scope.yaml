@@ -1,0 +1,68 @@
+# =============================================================================
+# WHAT TO SCAN (your own environment)
+# =============================================================================
+# By default the scope is as broad as possible. You only fill in your main domain(s),
+# never subdomains: the tool finds everything under them by itself:
+#   - hostnames from many public sources at once (subfinder: certificate logs, DNS
+#     datasets, web archives and more), plus common names such as www, mail, vpn and
+#     api that exist in DNS, plus your mail servers (MX records)
+#   - every open TLS port and SSH port on those hosts (from the lists below), and
+#     STARTTLS on port 25 of your own mail servers
+#   - configuration files (nginx, OpenSSL, IPsec, VPN ...), keys and certificates in
+#     every repository, and traces of hardware security modules (HSM) in code
+#   - every GitHub repository of the owners below that the scanner can read
+#   - every project in the GitLab groups below (code and Terraform)
+# Each domain, repository or project becomes an application in the report.
+# Hosts outside your domains are listed but not scanned (third_party_hosts).
+#
+# To make the scope SMALLER:
+#   - skip hosts, endpoints or repositories with "exclude" (wildcards * allowed)
+#   - switch a discovery source off by setting it to false
+#   - shorten the port lists
+#   - point gitlab_groups at a subgroup, e.g. [mycompany/payments]
+# Only scan systems you are allowed to scan.
+# =============================================================================
+
+# Only your main domain(s), e.g. example.com. You can also type them in the
+# "domains" field when you start a run; that field wins over this list.
+domains: []
+#  - example.com
+
+discovery:
+  passive_sources: true                    # find hostnames in public sources (no traffic to your systems)
+  common_names: true                       # try ~110 common names (www, mail, vpn, api ...) in DNS
+  mail_servers: true                       # also find the mail servers of your domains
+  third_party_hosts: false                 # true = also scan hosts outside your domains, such as a provider's mail servers
+  tls_ports: [443, 8443, 465, 993, 995, 636]  # HTTPS, alt HTTPS, SMTPS, IMAPS, POP3S, LDAPS
+  ssh_ports: [22, 2222]
+  starttls_ports: [25]                     # STARTTLS on your own mail servers (MX); add 587 for mail submission
+  max_hosts: 250
+  group_by_termination: true               # hostnames on the same load balancer/CDN with the same certificate
+                                           # and settings are scanned once and folded in the report
+  github_owners: [auto]                    # auto = the owner of the GitHub repository this runs in
+  gitlab_groups: [auto]                    # auto = the top-level GitLab group this runs in, e.g. [mycompany] or [mycompany/payments]
+  gitlab_url: auto                         # auto = the GitLab this runs on, otherwise https://gitlab.com
+  max_repositories: 25                     # per GitHub owner or GitLab group
+
+# Endpoints to add by hand (host:port), on top of what discovery finds.
+targets:
+  tls: []
+  ssh: []
+  starttls: []                             # mail servers that upgrade to TLS with STARTTLS, e.g. smtp.example.com:587
+
+# Code to add by hand. source = a git URL, or path:input/code/<name> for code you copied there.
+#   - name: myapp
+#     source: path:input/code/myapp
+code: []
+
+# Folders with Terraform to read (put your Terraform in input/terraform).
+terraform:
+  - input/terraform
+
+# Things to skip. Examples:
+#   - "*.test.example.com"      every host under test.example.com
+#   - "mx1.provider.nl"         one host
+#   - "www.example.com:8443"    one endpoint
+#   - "old-repo"                one repository
+#   - "10.20.0.0/16"            every host with an address in this range (e.g. a PCI cardholder data environment)
+exclude: []

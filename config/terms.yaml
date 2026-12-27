@@ -1,0 +1,14 @@
+# Words used in the report. Change them here if you prefer other terms.
+# Every asset falls into one of these five categories (weakest first).
+labels:
+  broken:       "Broken"         # algorithm with known practical attacks (see list below)
+  weak:         "Weak"           # NCSC level "insufficient"
+  phase_out:    "Phase out"      # NCSC level "phase out"
+  not_assessed: "Not assessed"   # no matching rule: review by hand
+  strong:       "Strong"         # NCSC level "good" or "sufficient"
+
+# Algorithms considered broken (known practical attacks).
+broken: [MD2, MD4, MD5, SHA-1, DES, RC2, RC4, "NULL", EXPORT, HMAC-MD5]
+
+# SSH algorithm names (as reported by ssh-audit) starting with one of these count as broken.
+broken_ssh: [arcfour, hmac-md5, des-cbc, diffie-hellman-group1-sha1]

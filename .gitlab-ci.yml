@@ -1,0 +1,71 @@
+# CBOM scan on GitLab. Runs only when you start it: Build > Pipelines > Run pipeline.
+# The report ends up in the job's artifacts (Browse or Download on the job page).
+# Needs a runner that can run Docker (docker-in-docker); gitlab.com runners can.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"     # "Run pipeline" button
+    - if: $CI_PIPELINE_SOURCE == "api"     # started through the API
+
+variables:
+  PROFILE:
+    value: "own"
+    options: ["own", "demo"]
+    description: "What to scan: own = your environment (config/own/scope.yaml), demo = the built-in demo"
+  CBOM_DOMAINS:
+    value: ""
+    description: "Optional: main domain(s) to scan instead of the ones in scope.yaml, e.g. example.com (no subdomains needed)"
+  CBOM_PREVIEW:
+    value: "false"
+    options: ["false", "true"]
+    description: "Preview only: list what would be scanned, scan nothing"
+  DOCKER_TLS_CERTDIR: ""
+  DOCKER_HOST: tcp://docker:2375
+
+cbom-scan:
+  image: docker:27@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce
+  services: ["docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce"]
+  timeout: 1h
+  # The code scanner is built from source once and then reused from the cache.
+  cache:
+    key:
+      files: [tool/cbomkit/Dockerfile]
+    paths: [.cache/]
+  before_script:
+    # Others can read the logs and report of a public project.
+    - |
+      if [ "$CI_PROJECT_VISIBILITY" = "public" ] && [ "$PROFILE" = "own" ]; then
+        echo "This project is public. Run your own scan in a private project; only the demo runs here."; exit 1
+      fi
+    - apk add --no-cache openssl python3 >/dev/null
+    - until docker info >/dev/null 2>&1; do sleep 1; done
+    - mkdir -p .cache
+    - |
+      if [ -f .cache/cbom-cbomkit.tar ]; then
+        docker load -q -i .cache/cbom-cbomkit.tar
+      else
+        docker compose build -q scan-code
+        docker save cbom-cbomkit:local -o .cache/cbom-cbomkit.tar
+      fi
+  script:
+    - sh ./start.sh "$PROFILE"
+    - if [ "$CBOM_PREVIEW" = "true" ]; then exit 0; fi
+    - |
+      python3 - "output/$PROFILE/findings.json" <<'PY'
+      import json, sys, collections
+      b = json.load(open(sys.argv[1]))
+      c = collections.Counter(a["label"] for a in b)
+      print(f"CBOM scan: {len(b)} cryptographic assets")
+      for k, v in c.most_common():
+          print(f"  {k}: {v}")
+      print("Download the full report from this job's artifacts and open report.html.")
+      PY
+  artifacts:
+    when: always
+    name: "cbom-report-$PROFILE"
+    expire_in: 14 days   # the report is confidential, see SECURITY.md
+    paths:
+      - output/$PROFILE/
+      - work/$PROFILE/scanlog.txt
+      - work/$PROFILE/subfinder.log
+      - work/$PROFILE/targets/

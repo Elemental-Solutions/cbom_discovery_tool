@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>CBOM report</title>
+<style>
+  :root { --ink:#1d2330; --muted:#5d6676; --line:#e3e6ec; --bg:#f6f7f9;
+          --broken:#fff; --broken-bg:#9b1c14; --weak:#c0352b; --weak-bg:#fbe9e7; --warn:#a86500; --warn-bg:#fff3df;
+          --review:#4a5a75; --review-bg:#e9edf4; --pass:#21794a; --pass-bg:#e5f4ea; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1180px; margin:0 auto; padding:32px 24px 64px; }
+  h1 { font-size:30px; margin:0 0 4px; }
+  h2 { font-size:22px; margin:40px 0 8px; }
+  h3 { font-size:16px; margin:24px 0 8px; }
+  .muted { color:var(--muted); }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px 22px; margin:16px 0; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+  .q { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  .q .big { font-size:28px; font-weight:700; }
+  .q .lbl { font-weight:600; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:13px; font-weight:600; white-space:nowrap; }
+  .broken { color:var(--broken); background:var(--broken-bg); }
+  .weak { color:var(--weak); background:var(--weak-bg); }
+  .phase_out { color:var(--warn); background:var(--warn-bg); }
+  .not_assessed { color:var(--review); background:var(--review-bg); }
+  .strong { color:var(--pass); background:var(--pass-bg); }
+  .demo { background:#eef4ff; border:1px solid #b9cdf3; border-radius:10px; padding:14px 18px; margin:18px 0 0; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
+  .card { overflow-x:auto; }
+  td { overflow-wrap:anywhere; }
+  td code, .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; }
+  .pq-yes { color:var(--pass); font-weight:700; }
+  .pq-no { color:var(--weak); font-weight:700; }
+  .fix { background:#fff8e6; border:1px solid #f1d9a6; border-radius:8px; padding:8px 10px; margin-top:6px; font-size:13px; }
+  details { margin-top:12px; }
+  summary { cursor:pointer; font-weight:600; }
+  .apphead { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  .toc a { color:var(--ink); text-decoration:none; }
+  .toc li { margin:4px 0; }
+  ul.suites { margin:6px 0 0; padding-left:18px; font-size:13px; }
+  .counts .pill { margin-right:4px; }
+  .conf { background:#9b1c14; color:#fff; font-weight:600; font-size:13px; border-radius:8px; padding:8px 14px; margin-bottom:18px; }
+  footer { margin-top:48px; font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<div class="conf">CONFIDENTIAL. This report lists weak cryptography per system: share it only with people who need it and delete it when it is no longer needed.</div>
+<h1>CBOM report{% if environment.name %}: {{ environment.name }}{% endif %}</h1>
+<div class="muted">Generated {{ generated }}. Full CBOM: <code>cbom.json</code> (CycloneDX 1.6), all findings: <code>findings.json</code>.</div>
+{% if environment.name %}
+<div class="demo"><strong>{{ environment.name }}.</strong> {{ environment.description }}</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0">Summary</h2>
+  <ul>
+    {% if summary.tls %}<li><strong>{{ summary.hostnames }}</strong> TLS endpoints are handled by <strong>{{ summary.terminations }}</strong> termination points (load balancers, CDNs or servers). <strong>{{ summary.tls_pq }} of {{ summary.tls }}</strong> scanned configurations offer hybrid post-quantum key exchange.</li>{% endif %}
+    {% if hsms %}<li>Hardware security modules are used by <strong>{{ hsms|map(attribute='repo')|unique|list|length }}</strong> repositories.</li>{% endif %}
+    {% if summary.ssh %}<li><strong>{{ summary.ssh_pq }} of {{ summary.ssh }}</strong> SSH servers offer hybrid post-quantum key exchange.</li>{% endif %}
+    <li><strong>{{ summary.broken }}</strong> {{ LABEL['broken']|lower }} and <strong>{{ summary.weak }}</strong> {{ LABEL['weak']|lower }} algorithms or protocols found (related keys not counted){% if summary.apps_bad %}, across {{ summary.apps_bad }} applications{% endif %}.</li>
+    <li><strong>{{ summary.quantum }}</strong> assets use classic asymmetric cryptography (RSA, elliptic curves, Diffie-Hellman). A future quantum computer can break these, so they need to move to post-quantum over time.</li>
+    <li><strong>{{ summary.unlinked }}</strong> assets are not linked to an application.</li>
+    {% if summary.unreachable %}<li><strong>{{ summary.unreachable }}</strong> targets could not be scanned (see <a href="#scope">Scope and method</a>).</li>{% endif %}
+  </ul>
+</div>
+
+<div class="card" id="actions">
+  <h2 style="margin-top:0">What needs action</h2>
+  {% if actions %}
+  <p class="muted">Code, load balancers and servers together, most serious first.</p>
+  <table>
+    <tr><th>Severity</th><th>Type</th><th>Application</th><th>Action</th><th>Where</th></tr>
+    {% for x in actions[:25] %}<tr><td><span class="pill {{ x.cat }}">{{ x.label }}</span></td><td style="white-space:nowrap">{{ x.kind }}</td><td>{{ x.app }}</td><td>{{ x.what }}</td><td class="mono">{{ x.where }}</td></tr>{% endfor %}
+  </table>
+  {% if actions|length > 25 %}
+  <details><summary>{{ actions|length - 25 }} more actions</summary>
+  <table>
+    {% for x in actions[25:] %}<tr><td><span class="pill {{ x.cat }}">{{ x.label }}</span></td><td style="white-space:nowrap">{{ x.kind }}</td><td>{{ x.app }}</td><td>{{ x.what }}</td><td class="mono">{{ x.where }}</td></tr>{% endfor %}
+  </table>
+  </details>
+  {% endif %}
+  {% else %}<p>Nothing needs action right now.</p>{% endif %}
+</div>
+
+<div class="card" id="termination">
+  <h2 style="margin-top:0">Load balancers and servers</h2>
+  {% if terminations %}
+  <h3>Where TLS is handled</h3>
+  <p class="muted">One line per load balancer, CDN or server. Hostnames that present the same certificate and settings are folded under it, so you fix the configuration once, in one place. Hostnames that differ from the rest of their group are shown separately.</p>
+  <table>
+    <tr><th>Termination point</th><th>Type</th><th>Based on</th><th>Hostnames</th><th>Hybrid PQC</th><th>Weakest part</th></tr>
+    {% for r in terminations %}
+    <tr>
+      <td class="mono">{{ r.name }}</td>
+      <td style="white-space:nowrap">{{ r.kind }}{% if r.provider %}<div class="muted" style="font-size:12px">{{ r.provider }}</div>{% endif %}</td>
+      <td>{{ r.basis }} <span class="muted">({{ r.certainty }})</span></td>
+      <td>
+        <details><summary>{{ r.hostnames }}{% if r.differs %} <span class="pill weak">{{ r.differs }} differ</span>{% endif %}</summary>
+          <ul style="margin:6px 0 0; padding-left:18px; font-size:13px" class="mono">
+          {% for e in r.endpoints %}<li>{{ e.target }}{% if e.differs %} <span class="muted">(own configuration)</span>{% endif %}{% for h in e.also %}<br>{{ h }} <span class="muted">(same as {{ e.target }})</span>{% endfor %}</li>{% endfor %}
+          </ul>
+        </details>
+      </td>
+      <td>{% if r.pq == 'yes' %}<span class="pq-yes">Yes</span>{% elif r.pq == 'partly' %}<span class="pq-no">Partly</span>{% else %}<span class="pq-no">No</span>{% endif %}</td>
+      <td><span class="pill {{ r.cat }}">{{ LABEL[r.cat] }}</span></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if ssh_eps %}
+  <h3>SSH servers</h3>
+  <table>
+    <tr><th>Server</th><th>Hybrid PQC</th><th>Version</th><th>Weakest part</th></tr>
+    {% for e in ssh_eps %}
+    <tr><td class="mono">{{ e.target }}</td>
+      <td>{% if e.pq %}<span class="pq-yes">Yes</span> <span class="muted mono">{{ e.kems|join(', ') }}</span>{% else %}<span class="pq-no">No</span>{% endif %}</td>
+      <td>{{ e.versions|join(', ') }}</td>
+      <td><span class="pill {{ e.cat }}">{{ LABEL[e.cat] }}</span>
+        <div class="muted" style="font-size:12px">{% for o in CATS if e.counts.get(o) %}{{ e.counts[o] }} {{ LABEL[o]|lower }}{% if not loop.last %}, {% endif %}{% endfor %}</div></td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if not terminations and not ssh_eps %}<p class="muted">No TLS or SSH endpoints were scanned.</p>{% endif %}
+</div>
+
+<div class="card" id="code">
+  <h2 style="margin-top:0">Code and configuration</h2>
+  {% if code_repos %}
+  <p class="muted">One line per repository: algorithms in the code, settings in configuration files (nginx, OpenSSL, IPsec, VPN and more), keys and certificates. Settings chosen at runtime are missed, and some findings are false alarms (see Scope and method).</p>
+  <table>
+    <tr><th>Repository</th><th>Application and owner</th><th>Weakest</th><th>Findings</th><th>Quantum vulnerable</th><th>Terraform listeners</th></tr>
+    {% for r in code_repos %}
+    <tr><td class="mono">{{ r.repo }}</td>
+      <td><a href="#{{ r.anchor }}">{{ r.app or 'Unlinked' }}</a><div class="muted" style="font-size:12px">{{ r.owner }}</div></td>
+      <td><span class="pill {{ r.cat }}">{{ LABEL[r.cat] }}</span></td>
+      <td><div class="muted" style="font-size:12px">{% for o in CATS if r.counts.get(o) %}{{ r.counts[o] }} {{ LABEL[o]|lower }}{% if not loop.last %}, {% endif %}{% endfor %}</div></td>
+      <td>{{ r.quantum }}</td><td>{{ r.terraform }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">No code was scanned. Code is scanned when the tool can read your repositories (GitHub owner or GitLab group, see docs/scope.md).</p>{% endif %}
+  {% if hsms %}
+  <h3>Hardware security modules (HSM)</h3>
+  <p class="muted">Traces in code, configuration and Terraform. The HSM itself is not scanned: check with its owner which algorithms it supports and whether it can do post-quantum.</p>
+  <table>
+    <tr><th>HSM</th><th>Application</th><th>Repository</th><th>Where</th></tr>
+    {% for h in hsms %}<tr><td>{{ h.name }}</td><td>{{ h.app or 'Unlinked' }}</td><td class="mono">{{ h.repo }}</td><td class="mono">{{ h.location }}{% if h.occurrences > 1 %} <span class="muted">(+{{ h.occurrences - 1 }})</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+</div>
+
+<div class="grid3" style="margin-top:24px">
+  <div class="q">
+    <div class="lbl">Found</div>
+    <div class="big">{{ total }}</div>
+    <div class="muted">cryptographic assets from {{ sources|length }} sources, each with a location (host:port or file:line)</div>
+  </div>
+  <div class="q">
+    <div class="lbl">Assessed</div>
+    <div class="big">{{ judged }} <span class="muted" style="font-size:16px">of {{ total }}</span></div>
+    <div class="counts" style="margin-top:6px">
+      {% for o in CATS %}<span class="pill {{o}}">{{ LABEL[o] }}: {{ totals.get(o,0) }}</span> {% endfor %}
+    </div>
+  </div>
+  <div class="q">
+    <div class="lbl">Linked to an application</div>
+    <div class="big">{{ linked }} <span class="muted" style="font-size:16px">of {{ total }}</span></div>
+    <div class="muted">linked to {{ apps|length }} applications, {{ unlinked|length }} unlinked</div>
+  </div>
+</div>
+
+<div class="card toc">
+  <strong>Applications</strong>
+  <ul>
+  {% for app in apps %}
+    <li><span class="pill {{ app.cat }}">Weakest: {{ LABEL[app.cat]|lower }}</span> <a href="#{{ app.anchor }}">{{ app.name }}</a>
+      <span class="muted">({{ app.assets|length }} assets{% if app.owners %}, {{ app.owners|join(', ') }}{% endif %})</span></li>
+  {% endfor %}
+    <li><span class="pill not_assessed">Unlinked</span> <a href="#unlinked">Not linked to an application</a> <span class="muted">({{ unlinked|length }} assets)</span></li>
+    {% if benchmark %}<li><a href="#testset">Measurement on the OWASP Benchmark test set</a></li>{% endif %}
+    <li><a href="#actions">What needs action</a></li>
+    <li><a href="#termination">Load balancers and servers</a></li>
+    <li><a href="#code">Code and configuration</a></li>
+    <li><a href="#scope">Scope and method</a></li>
+    <li><a href="#basis">Basis of assessment</a></li>
+  </ul>
+</div>
+
+{% macro endpoints_table(eps) %}
+{% if eps %}
+<h3>Endpoints</h3>
+<table>
+  <tr><th>Endpoint</th><th>Type</th><th>Hybrid PQC</th><th>Protocol</th><th>Weakest part</th><th>Cause in Terraform</th></tr>
+  {% for e in eps %}
+  <tr>
+    <td class="mono">{{ e.target }}
+      {% if e.differs %}<div><span class="pill weak">differs from its group</span></div>{% endif %}
+      {% if e.also %}<details><summary class="muted" style="font-weight:400">+ {{ e.also|length }} hostnames, same configuration</summary><div style="font-size:12px">{{ e.also|join(', ') }}</div></details>{% endif %}
+      {% if e.term and e.term.name and e.term.name != e.target %}<div class="muted" style="font-size:12px">via {{ e.term.name }}</div>{% endif %}
+    </td>
+    <td>{{ e.domain }}</td>
+    <td>{% if e.pq %}<span class="pq-yes">Yes</span> <span class="muted mono">{{ e.kems|join(', ') }}</span>{% else %}<span class="pq-no">No</span>{% endif %}</td>
+    <td>{{ e.versions|join(', ') }}</td>
+    <td><span class="pill {{ e.cat }}">{{ LABEL[e.cat] }}</span>
+        <div class="muted" style="font-size:12px">{% for o in CATS if e.counts.get(o) %}{{ e.counts[o] }} {{ LABEL[o]|lower }}{% if not loop.last %}, {% endif %}{% endfor %}</div></td>
+    <td>
+      {% if e.tf %}
+        <div class="mono">{{ e.tf.location }}</div>
+        <div><code>ssl_policy</code>: <span class="mono">{{ e.tf.aws_policy }}</span> <span class="muted">(explicit: {{ e.tf.aws_explicit }})</span></div>
+        <span class="pill {{ e.tf.cat }}">{{ e.tf.label }}</span>
+        {% if e.fix %}<div class="fix"><strong>Fix:</strong> in <span class="mono">{{ e.tf.location.split(':')[0] }}</span> set on the listener<br><code>{{ e.fix }}</code></div>{% endif %}
+      {% elif e.listener %}<span class="muted">Listener {{ e.listener }} not found in Terraform</span>
+      {% else %}<span class="muted">n/a</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endmacro %}
+
+{% macro assets_table(items) %}
+<table>
+  <tr><th>Strength</th><th>Asset</th><th>Type</th><th>Location</th><th>Why</th><th>Quantum</th><th>Rule</th></tr>
+  {% for a in items %}
+  <tr>
+    <td><span class="pill {{ a.cat }}">{{ a.label }}</span></td>
+    <td class="mono">{{ a.name }}</td>
+    <td>{{ a.domain_nl }}<div class="muted" style="font-size:12px">{{ a.source }}</div></td>
+    <td class="mono">{{ a.location }}{% if a.occurrences and a.occurrences|int > 1 %} <span class="muted">(+{{ a.occurrences|int - 1 }})</span>{% endif %}</td>
+    <td>{{ a.reason }}
+      {% if a.suites %}
+      <ul class="suites">
+        {% for s in a.suites %}<li><span class="pill {{ s.cat }}">{{ s.label }}</span> <span class="mono">{{ s.suite }}</span>{% if s.cat != 'strong' %} <span class="muted">because of {{ s.reason }}</span>{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </td>
+    <td>{% if a.quantum %}<span class="pill phase_out" title="Classic asymmetric crypto, breakable by a quantum computer">vulnerable</span>{% endif %}</td>
+    <td class="muted" style="font-size:12px">{{ a.ruleset }}<br>{{ a.rule }} · source level: {{ a.level_nl }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endmacro %}
+
+<h2 id="details">Details per application</h2>
+{% for app in apps %}
+<section class="card" id="{{ app.anchor }}">
+  <div class="apphead">
+    <h2 style="margin:0">{{ app.name }}</h2>
+    <span class="pill {{ app.cat }}">Weakest: {{ LABEL[app.cat]|lower }}</span>
+  </div>
+  <div class="muted">Owner: {{ app.owners|join(', ') if app.owners else 'unknown' }}</div>
+  <div class="counts" style="margin-top:8px">
+    {% for o in CATS %}<span class="pill {{o}}">{{ LABEL[o] }}: {{ app.counts.get(o,0) }}</span>{% endfor %}
+  </div>
+  {{ endpoints_table(app.endpoints) }}
+  <details>
+    <summary>All {{ app.assets|length }} assets</summary>
+    {{ assets_table(app.assets) }}
+  </details>
+</section>
+{% endfor %}
+
+<section class="card" id="unlinked">
+  <h2 style="margin-top:0">Unlinked</h2>
+  <p class="muted">These assets were found but are not listed in <code>config/{{ profile }}/applications.yaml</code> and have no CODEOWNERS file. Add them to an application there to link them.</p>
+  {% if unlinked %}
+    {{ endpoints_table(unlinked_endpoints) }}
+    <details><summary>All {{ unlinked|length }} assets</summary>{{ assets_table(unlinked) }}</details>
+  {% else %}<p>Everything is linked.</p>{% endif %}
+</section>
+
+{% if benchmark %}
+<section class="card" id="testset">
+  <h2 style="margin-top:0">Measurement on the OWASP Benchmark test set</h2>
+  <p class="muted">OWASP Benchmark has an answer key per test file: does it use weak crypto or not. A test counts as found when CBOMkit finds a weak or broken algorithm in that file. Some tests read the algorithm from a settings file, which a static scanner cannot follow: that causes the missed hashes and the false alarms (the scanner reports the weak fallback written in the code).</p>
+  <table>
+    <tr><th>Category</th><th>Correctly found</th><th>Missed</th><th>Found by mistake</th><th>Correctly not found</th><th>Detection rate</th><th>False alarms</th></tr>
+    {% for b in benchmark %}
+    <tr><td>{{ b.category }}</td><td>{{ b.tp }}</td><td>{{ b.fn }}</td><td>{{ b.fp }}</td><td>{{ b.tn }}</td><td><strong>{{ b.tpr }}%</strong></td><td>{{ b.fpr }}%</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+<section class="card" id="scope">
+  <h2 style="margin-top:0">Scope and method</h2>
+  <p>Profile <code>{{ profile }}</code>. The scope is set in <code>config/{{ profile }}/scope.yaml</code>. To scan less, add hosts or repositories to <code>exclude</code> there or switch a discovery source off; the file explains how.</p>
+  {% if discovery.domains %}
+  <h3>Discovery</h3>
+  <ul>
+    {% for d in discovery.domains %}
+    <li><code>{{ d.domain }}</code>: {% if d.passive_sources is not none %}{{ d.passive_sources }} hostnames in public sources (certificate logs, DNS datasets, web archives){% else %}public sources not used{% endif %}{% if d.common_names is not none %}, {{ d.common_names }} common names that exist{% endif %}{% if d.mail_servers %}, mail servers {{ d.mail_servers|join(', ') }}{% endif %}.</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if discovery.hosts %}
+  <details {% if discovery.hosts|length <= 20 %}open{% endif %}><summary>{{ discovery.hosts|length }} hostnames checked</summary>
+  <table>
+    <tr><th>Host</th><th>Found via</th><th>Address</th><th>Open ports</th><th>Status</th></tr>
+    {% for h in discovery.hosts %}<tr><td class="mono">{{ h.host }}</td><td>{{ h.origin }}</td><td class="mono">{{ h.addresses|join(', ') or '-' }}</td><td class="mono">{{ h.open_ports|join(', ') or '-' }}</td><td>{{ h.status or '' }}</td></tr>{% endfor %}
+  </table>
+  </details>
+  {% endif %}
+  {% if discovery.repositories %}
+  <h3>Code repositories</h3>
+  <table>
+    <tr><th>Repository</th><th>Language</th><th>Status</th></tr>
+    {% for r in discovery.repositories %}<tr><td class="mono">{{ r.repository }}{% if r.private %} <span class="muted">(private)</span>{% endif %}</td><td>{{ r.language }}</td><td>{{ r.status }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if discovery.notes %}
+  <h3>Notes</h3>
+  <ul>{% for n in discovery.notes %}<li>{% if n.startswith('WARNING') %}<strong style="color:#9b1c14">{{ n }}</strong>{% else %}{{ n }}{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  <h3>Scan results</h3>
+  <table>
+    <tr><th>Type</th><th>Target</th><th>Result</th><th>Detail</th></tr>
+    {% for r in scan_rows %}<tr><td>{{ r.kind }}</td><td class="mono">{{ r.target }}</td><td>{% if r.ok %}{{ r.status }}{% else %}<span class="pill weak">{{ r.status }}</span>{% endif %}</td><td class="muted">{{ r.detail }}</td></tr>{% endfor %}
+  </table>
+  <h3>Not covered in this version</h3>
+  <ul class="muted">
+    <li>Running hosts, containers and container images, HSMs themselves and databases. Configuration, keys and certificates are only seen when they are in a repository.</li>
+    <li>VPN and IPsec gateways, firewalls and routers are not scanned over the network. Their settings are only seen when the configuration is in a repository.</li>
+    <li>Code is scanned without a build (CBOMkit: Java, Python, C#; cdxgen: JavaScript, TypeScript and more), so algorithms that are only known at runtime (for example from a settings file) are missed. cdxgen reads many configuration formats but not every setting in them.</li>
+    <li>Terraform: only <code>ssl_policy</code> on AWS load balancer listeners.</li>
+    <li>TLS options from the NCSC ruleset (compression, renegotiation, 0-RTT, session resumption) are not assessed yet, nor certificate chains and validity.</li>
+    <li>Endpoints are viewed from outside: what the server offers, not what clients actually use.</li>
+  </ul>
+</section>
+
+<section class="card" id="basis">
+  <h2 style="margin-top:0">Basis of assessment</h2>
+  <h3>Rulesets</h3>
+  <table>
+    <tr><th>Ruleset</th><th>Version</th><th>Source</th></tr>
+    {% for id, m in rulesets.items() %}<tr><td class="mono">{{ id }}</td><td>{{ m.version }}</td><td>{{ m.source or m.scope }}</td></tr>{% endfor %}
+  </table>
+  <h3>Sources</h3>
+  <table>
+    <tr><th>Scanner or adapter</th><th>Assets</th></tr>
+    {% for s, n in sources.most_common() %}<tr><td>{{ s }}</td><td>{{ n }}</td></tr>{% endfor %}
+  </table>
+  {% if not invalid %}<p class="muted">The CBOM (<code>cbom.json</code>) was checked against the official CycloneDX 1.6 schema and is valid.</p>{% endif %}
+  <p class="muted">Scanning and assessment are deterministic, without AI. Mapping: NCSC levels Good and Sufficient are {{ LABEL['strong']|lower }}, Phase out is {{ LABEL['phase_out']|lower }}, Insufficient is {{ LABEL['weak']|lower }}. {{ LABEL['broken'] }} means algorithms with known practical attacks (list in <code>config/terms.yaml</code>). Without a matching rule an asset is {{ LABEL['not_assessed']|lower }}. The words can be changed in <code>config/terms.yaml</code>.</p>
+</section>
+
+<footer>CBOM discovery tool · testssl.sh, ssh-audit, CBOMkit, cdxgen, python-hcl2 and OPA</footer>
+</main>
+</body>
+</html>

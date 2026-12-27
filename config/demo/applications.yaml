@@ -1,0 +1,38 @@
+# Demo: links the demo findings to made-up applications.
+
+environment:
+  name: Demo environment
+  demo: true
+  description: >-
+    This report comes from the demo. The applications Payments platform, Customer portal and
+    Login service and their owners are made up. The scans are real, but they look at test
+    containers on this computer and at public sample code (OWASP Benchmark and Keycloak).
+    Scan your own environment with ./start.sh own.
+
+applications:
+  - name: Payments platform
+    owner: "@team-payments"
+    terraform: [demo/terraform/payments]
+    endpoints:
+      - dns: payments-alb.demo.local
+        aws_listener: demo/terraform/payments/main.tf#aws_lb_listener.https
+      - dns: payments-bastion.demo.local
+      - dns: mail.demo.local
+    repositories: [payments-gateway]
+
+  - name: Customer portal
+    owner: "@team-customer-care"
+    terraform: [demo/terraform/portal]
+    endpoints:
+      - dns: portal-alb.demo.local
+        aws_listener: demo/terraform/portal/main.tf#aws_lb_listener.https
+
+  - name: Login service (Keycloak)
+    owner: "@team-identity"
+    repositories: [keycloak]
+
+  - name: Test set OWASP Benchmark
+    owner: "@team-security"
+    repositories: [owasp-benchmark]
+
+# Deliberately not linked (for the demo): legacy-ssh.demo.local

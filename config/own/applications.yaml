@@ -1,0 +1,24 @@
+# OPTIONAL. You do not have to fill this in.
+#
+# Without this file the report groups everything by itself:
+#   - endpoints per domain you scan (e.g. all hosts under example.com together)
+#   - code and Terraform per repository or GitLab project, with its owners
+#
+# Use it only to give things a nicer name or owner, or to group several hosts and
+# repositories into one application.
+
+environment:
+  name: My organisation
+  demo: false
+  description: >-
+    Scan of our own environment.
+
+applications: []
+
+# Example:
+#  - name: Webshop
+#    owner: "@team-webshop"
+#    endpoints:
+#      - dns: shop.example.com
+#    repositories: [webshop]               # repository or GitLab project name
+#    terraform: [input/terraform/webshop]

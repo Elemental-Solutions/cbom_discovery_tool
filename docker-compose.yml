@@ -1,0 +1,177 @@
+# CBOM discovery tool. Start with ./start.sh (your own environment) or ./start.sh demo.
+# Every image is pinned to an exact digest; update them deliberately.
+# CBOM_PROFILE picks the folder config/<profile>; results go to output/<profile>.
+
+name: cbom
+
+# Steps that reach the network but need no tokens (the scanners).
+x-project: &project
+  environment:
+    CBOM_PROFILE: ${CBOM_PROFILE:-own}
+  volumes:
+    - ./:/project:ro
+    - ./work/${CBOM_PROFILE:-own}:/work
+    - ./output/${CBOM_PROFILE:-own}:/output
+  networks: [demo]
+
+# Only discover and fetch-code get the tokens.
+x-tokens: &tokens
+  CBOM_PROFILE: ${CBOM_PROFILE:-own}
+  CBOM_DOMAINS: ${CBOM_DOMAINS:-}
+  CBOM_PREVIEW: ${CBOM_PREVIEW:-}
+  CBOM_GITHUB_TOKEN: ${CBOM_GITHUB_TOKEN:-}
+  CBOM_GITLAB_TOKEN: ${CBOM_GITLAB_TOKEN:-}
+  CBOM_GITLAB_URL: ${CBOM_GITLAB_URL:-}
+  GITLAB_CI: ${GITLAB_CI:-}
+  CI_SERVER_URL: ${CI_SERVER_URL:-}
+  CI_PROJECT_PATH: ${CI_PROJECT_PATH:-}
+  CI_PROJECT_ROOT_NAMESPACE: ${CI_PROJECT_ROOT_NAMESPACE:-}
+  GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:-}
+  GITHUB_REPOSITORY_OWNER: ${GITHUB_REPOSITORY_OWNER:-}
+
+# Steps that only work on files get no network at all.
+x-offline: &offline
+  environment:
+    CBOM_PROFILE: ${CBOM_PROFILE:-own}
+  volumes:
+    - ./:/project:ro
+    - ./work/${CBOM_PROFILE:-own}:/work
+    - ./output/${CBOM_PROFILE:-own}:/output
+  network_mode: none
+
+services:
+
+  # ---------- Demo environment (targets to scan, only for ./start.sh demo) ----------
+  payments-alb:                  # load balancer WITH hybrid PQC (OpenSSL 3.5)
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    volumes:
+      - ./demo/nginx/payments-pq.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./demo/nginx/certs:/etc/nginx/certs:ro
+    networks: { demo: { aliases: [payments-alb.demo.local, shop.demo.local, api.demo.local,
+                                  checkout.demo.local, pay.demo.local, partner.demo.local] } }
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "443"], interval: 2s, retries: 30 }
+    profiles: [demo]
+
+  portal-alb:                    # load balancer WITHOUT hybrid PQC
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    volumes:
+      - ./demo/nginx/portal-classic.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./demo/nginx/certs:/etc/nginx/certs:ro
+    networks: { demo: { aliases: [portal-alb.demo.local, www.demo.local, login.demo.local] } }
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "443"], interval: 2s, retries: 30 }
+    profiles: [demo]
+
+  mail:                          # mail server with STARTTLS that still accepts TLS 1.0
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    volumes:
+      - ./demo/nginx/mail.conf:/etc/nginx/nginx.conf:ro
+      - ./demo/nginx/certs:/etc/nginx/certs:ro
+    networks: { demo: { aliases: [mail.demo.local] } }
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "25"], interval: 2s, retries: 30 }
+    profiles: [demo]
+
+  payments-bastion:              # OpenSSH 10 (ML-KEM on by default)
+    image: linuxserver/openssh-server:latest@sha256:8cdd15198d23b44b2d5f2c229927f02f02a4cdce2e11cb430d0ef406160fb210
+    environment: { PUID: "1000", PGID: "1000", TZ: "Europe/Amsterdam", USER_NAME: "demo" }
+    networks: { demo: { aliases: [payments-bastion.demo.local] } }
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "2222"], interval: 2s, retries: 60 }
+    profiles: [demo]
+
+  legacy-ssh:                    # old OpenSSH 6.6, deliberately not linked to an application
+    image: rastasheep/ubuntu-sshd:14.04@sha256:85304b3acad193c4ca92a802adf0d1542986ab3c11138b13750ad8e83b922f85
+    platform: linux/amd64
+    networks: { demo: { aliases: [legacy-ssh.demo.local] } }
+    profiles: [demo]
+
+  # ---------- Pipeline ----------
+  domains:                       # 1a. which domains to look under
+    <<: *project
+    image: cbom-tool:local
+    command: ["domains"]
+    environment: *tokens
+    profiles: [pipeline]
+
+  subdomains:                    # 1b. find hostnames under those domains in many public sources (subfinder)
+    <<: *project
+    image: projectdiscovery/subfinder:v2.9.0@sha256:3697481238285fc346c916170a18a12aea33521b908b2ccf758dbcd1f6faa84d
+    user: "0:0"
+    entrypoint: ["subfinder", "-duc", "-dL", "/work/targets/domains.txt", "-all", "-cs", "-oJ", "-nc", "-stats",
+                 "-max-time", "5", "-timeout", "30", "-o", "/work/targets/subdomains.jsonl"]
+    environment:               # optional free API keys add more sources (see docs/scope.md)
+      DNSDUMPSTER_API_KEY: ${DNSDUMPSTER_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      SECURITYTRAILS_API_KEY: ${SECURITYTRAILS_API_KEY:-}
+      CHAOS_API_KEY: ${CHAOS_API_KEY:-}
+    profiles: [pipeline]
+
+  discover:                      # 1c. turn scope.yaml and the found hostnames into scan targets
+    <<: *project
+    environment: *tokens
+    build: ./tool
+    image: cbom-tool:local
+    command: ["discover"]
+    profiles: [pipeline]
+
+  fetch-code:                    # 2. fetch code repositories
+    <<: *project
+    environment: *tokens
+    image: alpine/git:v2.56.1@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+    entrypoint: ["sh", "/project/scripts/fetch-code.sh"]
+    profiles: [pipeline]
+
+  scan-tls:                      # 3a. scan TLS endpoints
+    <<: *project
+    image: drwetter/testssl.sh:3.2@sha256:4d416222ad11e88e16c715e99ebb159a8f535e2f052dd722099e0a3955202e82
+    platform: linux/amd64
+    user: "0:0"
+    entrypoint: ["bash", "/project/scripts/scan-tls.sh"]
+    profiles: [pipeline]
+
+  scan-ssh:                      # 3b. scan SSH servers
+    <<: *project
+    image: positronsecurity/ssh-audit:v3.9.0@sha256:6d5dee75fe91b5f6279f683f0e7d4374d2ba83e2227c8d9a17097aac2775127d
+    user: "0:0"
+    entrypoint: ["sh", "/project/scripts/scan-ssh.sh"]
+    profiles: [pipeline]
+
+  scan-code:                     # 3c. scan code with CBOMkit (sonar-cryptography)
+    <<: *offline
+    build: ./tool/cbomkit          # CBOMkit-action 2.4.0 with sonar-cryptography 2.0.2, see the Dockerfile
+    image: cbom-cbomkit:local
+    entrypoint: ["bash", "/project/scripts/scan-code.sh"]
+    profiles: [pipeline]
+
+  scan-config:                   # 3d. config files, keys, certificates and more languages with cdxgen
+    <<: *offline
+    build: ./tool/cdxgen
+    image: cbom-cdxgen:local
+    entrypoint: ["sh", "/project/scripts/scan-config.sh"]
+    profiles: [pipeline]
+
+  adapt:                         # 4. adapters to CycloneDX 1.6, read Terraform, link to applications
+    <<: *offline
+    image: cbom-tool:local
+    command: ["adapt"]
+    profiles: [pipeline]
+
+  merge:                         # 5. merge into one CBOM
+    <<: *offline
+    image: cbom-tool:local
+    command: ["merge"]
+    profiles: [pipeline]
+
+  evaluate:                      # 6. assess against the rulesets
+    <<: *offline
+    image: openpolicyagent/opa:1.23.3-debug@sha256:877de693b48f1265e5df925ec4759f6e55cd538df5b6b87a9ff5bb7946667d9d
+    user: "0:0"
+    entrypoint: ["sh", "/project/scripts/evaluate.sh"]
+    profiles: [pipeline]
+
+  report:                        # 7. report per application
+    <<: *offline
+    image: cbom-tool:local
+    command: ["report"]
+    profiles: [pipeline]
+
+networks:
+  demo: {}

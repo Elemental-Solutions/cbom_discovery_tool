@@ -1,0 +1,43 @@
+# Scope of the demo: fixed test targets on this computer, no discovery.
+domains: []
+
+discovery:
+  subdomains_from_certificate_logs: false
+  mail_servers: false
+  github_owners: []
+  gitlab_groups: []
+
+targets:
+  tls:
+    - payments-alb.demo.local:443
+    - shop.demo.local:443          # same load balancer as payments-alb
+    - api.demo.local:443
+    - checkout.demo.local:443
+    - pay.demo.local:443
+    - partner.demo.local:443       # same load balancer, but its own certificate
+    - portal-alb.demo.local:443
+    - www.demo.local:443           # same load balancer as portal-alb
+    - login.demo.local:443
+    # Public examples (remove the # to include, about one minute each):
+    # - cloudflare.com:443
+    # - tls-v1-0.badssl.com:1010
+  starttls:
+    - mail.demo.local:25           # mail server with STARTTLS (still accepts TLS 1.0)
+  ssh:
+    - payments-bastion.demo.local:2222
+    - legacy-ssh.demo.local:22
+
+code:
+  - name: payments-gateway         # configuration repository of the payments team (in demo/code)
+    source: path:demo/code/payments-gateway
+  - name: owasp-benchmark
+    source: https://github.com/OWASP-Benchmark/BenchmarkJava.git
+    paths: ["@owasp-benchmark-crypto"]     # only the crypto and hash tests plus the answer key
+  - name: keycloak
+    source: https://github.com/keycloak/keycloak.git
+    paths: [crypto/default/src/main, crypto/fips1402/src/main, core/src/main/java/org/keycloak/crypto]
+
+terraform:
+  - demo/terraform
+
+exclude: []

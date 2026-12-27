@@ -1,0 +1,29 @@
+# SSH rule set - based on the verdict of ssh-audit (DRAFT v0.1, not yet reviewed).
+# ssh-audit reports "fail", "warn" or nothing per algorithm; we map that to our levels.
+# Note: ssh-audit warns for every classic key exchange that it does not protect against
+# quantum attacks. Everything without ML-KEM or sntrup therefore scores "phase out".
+
+metadata:
+  id: ssh-audit
+  version: 0.1.0
+  source: "ssh-audit (https://github.com/jtesta/ssh-audit), default policy"
+  scope: ssh
+
+verdict:
+  fail: insufficient
+  warn: phase_out
+  ok:   good
+
+# Explicit additions that take precedence over the ssh-audit verdict.
+overrides:
+  mlkem768x25519-sha256:              { level: good, reason: "Hybrid post-quantum key exchange (OpenSSH 10 default)" }
+  sntrup761x25519-sha512:             { level: good, reason: "Hybrid post-quantum key exchange" }
+  sntrup761x25519-sha512@openssh.com: { level: good, reason: "Hybrid post-quantum key exchange" }
+  # ssh-audit rejects NIST curves ("possible backdoor"). NCSC rates secp256r1/384r1/521r1
+  # as sufficient, so we follow NCSC here. Classic key exchange stays quantum-vulnerable.
+  ecdh-sha2-nistp256:   { level: phase_out, reason: "NIST curve, sufficient per NCSC but no protection against quantum attacks" }
+  ecdh-sha2-nistp384:   { level: phase_out, reason: "NIST curve, sufficient per NCSC but no protection against quantum attacks" }
+  ecdh-sha2-nistp521:   { level: phase_out, reason: "NIST curve, sufficient per NCSC but no protection against quantum attacks" }
+  ecdsa-sha2-nistp256:  { level: sufficient, reason: "NIST curve, sufficient per NCSC" }
+  ecdsa-sha2-nistp384:  { level: sufficient, reason: "NIST curve, sufficient per NCSC" }
+  ecdsa-sha2-nistp521:  { level: sufficient, reason: "NIST curve, sufficient per NCSC" }

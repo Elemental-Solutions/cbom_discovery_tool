@@ -1,0 +1,8 @@
+work/
+output/
+demo/nginx/certs/*.key
+demo/nginx/certs/*.crt
+.DS_Store
+__pycache__/
+*.pyc
+demo/code/payments-gateway/ipsec/gateway.key
