@@ -1,6 +1,6 @@
 # CBOM discovery tool
 
-Finds cryptography in your network endpoints, code, configuration files and Terraform, records it as one CycloneDX 1.6 CBOM (Cryptography Bill of Materials) and writes a report per application. For every asset you see where it was found, how strong it is, whether a quantum computer could break it, and which application it belongs to.
+Finds cryptography in your network endpoints, code, configuration files and Terraform, records it as one CycloneDX 1.6 CBOM (Cryptography Bill of Materials) and writes a report per application. For every asset you see where it was found, how strong it is, whether a quantum computer/AI could break it, and which application it belongs to.
 
 You only fill in your main domain, such as `example.com`. No subdomains, no lists of servers: the tool finds what is under the domain by itself. Only scan systems you are allowed to scan.
 
